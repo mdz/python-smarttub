@@ -16,7 +16,7 @@ jobs:
       - name: Add uv to PATH
         run: echo "$HOME/.cargo/bin" >> $GITHUB_PATH
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --dev
       - name: Build and publish
         env:
           TWINE_USERNAME: __token__
