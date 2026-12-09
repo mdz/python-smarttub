@@ -67,6 +67,7 @@ class SmartTub:
         # Store credentials for re-authentication (no refresh endpoint available)
         self._username: str | None = None
         self._password: str | None = None
+        self._relogin_lock = asyncio.Lock()
 
     async def login(self, username: str, password: str) -> None:
         """Authenticate to SmartTub.
@@ -147,6 +148,17 @@ class SmartTub:
             else:
                 raise RuntimeError("token expired and no credentials available")
 
+    async def _relogin(self, rejected_token: str | None):
+        """Log in again after the server rejected rejected_token.
+
+        Concurrent requests that were all rejected log in only once: whoever
+        gets the lock second sees that the token has already changed.
+        """
+        async with self._relogin_lock:
+            if self._access_token == rejected_token:
+                logger.debug("token rejected, re-authenticating")
+                await self.login(self._username, self._password)
+
     async def request(self, method, path, body=None):
         """Generic method for making an authenticated request to the API
 
@@ -155,9 +167,19 @@ class SmartTub:
 
         await self._require_login()
 
+        token = self._access_token
         r = await self._session.request(
             method, f"{self.API_BASE}/{path}", headers=self._headers, json=body
         )
+        if r.status == 401 and self._username and self._password:
+            # The token can be revoked before it expires (e.g. after a
+            # password change). Log in again and retry once; LoginFailed
+            # propagates if the stored credentials no longer work.
+            r.release()
+            await self._relogin(token)
+            r = await self._session.request(
+                method, f"{self.API_BASE}/{path}", headers=self._headers, json=body
+            )
 
         try:
             r.raise_for_status()
