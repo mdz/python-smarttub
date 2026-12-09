@@ -125,110 +125,113 @@ async def test_get_status(mock_api, spa):
     )
 
 
+FULL_STATUS = {
+    "ambientTemperature": 65.6,
+    "blowoutCycle": "INACTIVE",
+    "cleanupCycle": "INACTIVE",
+    "current": {"average": 9.5, "kwh": 0.375, "max": 9.6, "min": 9.4, "value": 9.5},
+    "date": "2021-03-07",
+    "demoMode": "DISABLED",
+    "dipSwitches": 8,
+    "displayTemperatureFormat": "FAHRENHEIT",
+    "error": {"code": 0, "description": None, "title": "All Clear"},
+    "errorCode": 0,
+    "fieldsLastUpdated": {
+        "cfstEvent": "2021-03-07T08:36:52.908Z",
+        "errEvent": "2021-03-07T08:00:29.813Z",
+        "heatMode": "2021-02-22T07:21:26.598Z",
+        "locEvent": "2021-03-07T01:20:34.262Z",
+        "online": "2021-03-07T22:04:13.477Z",
+        "rpstEvent": "2021-03-07T22:05:21.288Z",
+        "setTemperature": "2021-02-26T05:00:27.580Z",
+        "sp2stEvent": "2021-03-07T08:36:54.867Z",
+        "spstEvent": "2021-03-07T21:39:11.540Z",
+        "uv": "2021-03-07T20:01:23.870Z",
+        "uvOnDemand": "2021-02-13T04:36:06.268Z",
+        "wcstEvent": "2021-03-07T21:59:14.378Z",
+    },
+    "flowSwitch": "OPEN",
+    "heatMode": "AUTO",
+    "heater": "OFF",
+    "highTemperatureLimit": 38.9,
+    "lastUpdated": "2021-03-07T22:05:21.440Z",
+    "lights": [
+        {
+            "color": {"blue": 0, "green": 0, "red": 0, "white": 0},
+            "cycleSpeed": 0,
+            "intensity": 0,
+            "mode": "OFF",
+            "zone": 1,
+        }
+    ],
+    "location": {"accuracy": 1053.0, "latitude": 27.129, "longitude": -27.906},
+    "locks": {
+        "access": "UNLOCKED",
+        "maintenance": "UNLOCKED",
+        "spa": "LOCKED",
+        "temperature": "UNLOCKED",
+    },
+    "online": True,
+    "ozone": "OFF",
+    "primaryFiltration": {
+        "cycle": 1,
+        "duration": 4,
+        "lastUpdated": "2021-02-24T02:55:47.180Z",
+        "mode": "NORMAL",
+        "startHour": 2,
+        "status": "INACTIVE",
+    },
+    "pumps": [
+        {
+            "current": None,
+            "id": "P2",
+            "speed": "ONE_SPEED",
+            "state": "OFF",
+            "type": "JET",
+        },
+        {
+            "current": None,
+            "id": "P1",
+            "speed": "ONE_SPEED",
+            "state": "OFF",
+            "type": "JET",
+        },
+        {
+            "current": None,
+            "id": "CP",
+            "speed": "ONE_SPEED",
+            "state": "OFF",
+            "type": "CIRCULATION",
+        },
+    ],
+    "secondaryFiltration": {
+        "lastUpdated": "2021-03-04T16:47:29.882Z",
+        "mode": "AWAY",
+        "status": "INACTIVE",
+    },
+    "sensors": [],
+    "setTemperature": 38.3,
+    "state": "NORMAL",
+    "time": "14:05:00",
+    "timeFormat": "HOURS_12",
+    "timeSet": None,
+    "timezone": None,
+    "uv": "OFF",
+    "uvOnDemand": "OFF",
+    "versions": {"balboa": "1.06", "controller": "1.28", "jacuzziLink": "53"},
+    "water": {
+        "oxidationReductionPotential": 604,
+        "ph": 7.01,
+        "temperature": 38.9,
+        "temperatureLastUpdated": "2021-03-07T22:04:15.686Z",
+        "turbidity": 0.01,
+    },
+    "watercare": None,
+}
+
+
 async def test_get_status_full(mock_api, spa):
-    mock_api.request.return_value = {
-        "ambientTemperature": 65.6,
-        "blowoutCycle": "INACTIVE",
-        "cleanupCycle": "INACTIVE",
-        "current": {"average": 9.5, "kwh": 0.375, "max": 9.6, "min": 9.4, "value": 9.5},
-        "date": "2021-03-07",
-        "demoMode": "DISABLED",
-        "dipSwitches": 8,
-        "displayTemperatureFormat": "FAHRENHEIT",
-        "error": {"code": 0, "description": None, "title": "All Clear"},
-        "errorCode": 0,
-        "fieldsLastUpdated": {
-            "cfstEvent": "2021-03-07T08:36:52.908Z",
-            "errEvent": "2021-03-07T08:00:29.813Z",
-            "heatMode": "2021-02-22T07:21:26.598Z",
-            "locEvent": "2021-03-07T01:20:34.262Z",
-            "online": "2021-03-07T22:04:13.477Z",
-            "rpstEvent": "2021-03-07T22:05:21.288Z",
-            "setTemperature": "2021-02-26T05:00:27.580Z",
-            "sp2stEvent": "2021-03-07T08:36:54.867Z",
-            "spstEvent": "2021-03-07T21:39:11.540Z",
-            "uv": "2021-03-07T20:01:23.870Z",
-            "uvOnDemand": "2021-02-13T04:36:06.268Z",
-            "wcstEvent": "2021-03-07T21:59:14.378Z",
-        },
-        "flowSwitch": "OPEN",
-        "heatMode": "AUTO",
-        "heater": "OFF",
-        "highTemperatureLimit": 38.9,
-        "lastUpdated": "2021-03-07T22:05:21.440Z",
-        "lights": [
-            {
-                "color": {"blue": 0, "green": 0, "red": 0, "white": 0},
-                "cycleSpeed": 0,
-                "intensity": 0,
-                "mode": "OFF",
-                "zone": 1,
-            }
-        ],
-        "location": {"accuracy": 1053.0, "latitude": 27.129, "longitude": -27.906},
-        "locks": {
-            "access": "UNLOCKED",
-            "maintenance": "UNLOCKED",
-            "spa": "LOCKED",
-            "temperature": "UNLOCKED",
-        },
-        "online": True,
-        "ozone": "OFF",
-        "primaryFiltration": {
-            "cycle": 1,
-            "duration": 4,
-            "lastUpdated": "2021-02-24T02:55:47.180Z",
-            "mode": "NORMAL",
-            "startHour": 2,
-            "status": "INACTIVE",
-        },
-        "pumps": [
-            {
-                "current": None,
-                "id": "P2",
-                "speed": "ONE_SPEED",
-                "state": "OFF",
-                "type": "JET",
-            },
-            {
-                "current": None,
-                "id": "P1",
-                "speed": "ONE_SPEED",
-                "state": "OFF",
-                "type": "JET",
-            },
-            {
-                "current": None,
-                "id": "CP",
-                "speed": "ONE_SPEED",
-                "state": "OFF",
-                "type": "CIRCULATION",
-            },
-        ],
-        "secondaryFiltration": {
-            "lastUpdated": "2021-03-04T16:47:29.882Z",
-            "mode": "AWAY",
-            "status": "INACTIVE",
-        },
-        "sensors": [],
-        "setTemperature": 38.3,
-        "state": "NORMAL",
-        "time": "14:05:00",
-        "timeFormat": "HOURS_12",
-        "timeSet": None,
-        "timezone": None,
-        "uv": "OFF",
-        "uvOnDemand": "OFF",
-        "versions": {"balboa": "1.06", "controller": "1.28", "jacuzziLink": "53"},
-        "water": {
-            "oxidationReductionPotential": 604,
-            "ph": 7.01,
-            "temperature": 38.9,
-            "temperatureLastUpdated": "2021-03-07T22:04:15.686Z",
-            "turbidity": 0.01,
-        },
-        "watercare": None,
-    }
+    mock_api.request.return_value = copy.deepcopy(FULL_STATUS)
 
     status = await spa.get_status_full()
     assert len(status.pumps) == 3
@@ -250,6 +253,34 @@ async def test_get_status_full(mock_api, spa):
     mock_api.request.assert_called_with(
         "POST", "spas/id1/unlock", {"type": "SPA", "code": "0772"}
     )
+
+
+async def test_get_status_full_unknown_enum_values(mock_api, spa, caplog):
+    full_status = copy.deepcopy(FULL_STATUS)
+    full_status["heatMode"] = "NEW_HEAT_MODE"
+    full_status["blowoutCycle"] = "NEW_CYCLE_STATUS"
+    full_status["primaryFiltration"]["mode"] = "NEW_PRIMARY_MODE"
+    full_status["secondaryFiltration"]["mode"] = "NEW_SECONDARY_MODE"
+    full_status["pumps"][0]["state"] = "NEW_PUMP_STATE"
+    full_status["pumps"][0]["type"] = "NEW_PUMP_TYPE"
+    full_status["lights"][0]["mode"] = "NEW_LIGHT_MODE"
+    mock_api.request.return_value = full_status
+
+    status = await spa.get_status_full()
+
+    assert status.heat_mode.name == "NEW_HEAT_MODE"
+    assert not status.heat_mode.is_known
+    assert status.blowout_cycle.name == "NEW_CYCLE_STATUS"
+    assert status.cleanup_cycle == smarttub.SpaState.CycleStatus.INACTIVE
+    assert status.primary_filtration.mode.name == "NEW_PRIMARY_MODE"
+    assert status.secondary_filtration.mode.name == "NEW_SECONDARY_MODE"
+    assert status.pumps[0].state.name == "NEW_PUMP_STATE"
+    assert status.pumps[0].type.name == "NEW_PUMP_TYPE"
+    assert status.pumps[1].state == smarttub.SpaPump.PumpState.OFF
+    assert status.lights[0].mode.name == "NEW_LIGHT_MODE"
+    assert str(status.pumps[0])
+    assert str(status.lights[0])
+    assert "Unrecognized LightMode value from API: 'NEW_LIGHT_MODE'" in caplog.text
 
 
 # https://github.com/home-assistant/core/issues/102339
@@ -696,10 +727,10 @@ async def test_secondary_filtration_cycle(mock_api, spa):
 
 
 async def test_get_status_full_raw_tolerates_unknown_values(mock_api, spa):
-    payload = {"heatMode": "SOME_NEW_MODE", "location": {"latitude": 1.0}}
+    payload = {"lastUpdated": "not a date", "location": {"latitude": 1.0}}
     mock_api.request.return_value = payload
 
-    with pytest.raises(KeyError):
+    with pytest.raises(ValueError):
         await spa.get_status_full()
     assert await spa.get_status_full_raw() == payload
 

@@ -13,6 +13,44 @@ from inflection import underscore
 logger = logging.getLogger(__name__)
 
 
+_unknown_api_enum_members: dict = {}
+
+
+class ApiEnum(Enum):
+    """Enum for values reported by the SmartTub API.
+
+    The API occasionally reports values that this library doesn't know about
+    yet (e.g. a light mode added in a firmware update). Rather than failing
+    to parse the entire response, `from_api` returns a stand-in member whose
+    `name` is the value as reported. Stand-ins aren't part of the enum's
+    iteration or `Enum[name]` lookup, so they never show up as a choice that
+    callers can send back to the API.
+    """
+
+    @classmethod
+    def from_api(cls, name: str) -> "ApiEnum":
+        try:
+            return cls[name]
+        except KeyError:
+            pass
+
+        # Cache stand-ins so the same value always maps to the same member,
+        # keeping equality (which is identity for enums) meaningful.
+        member = _unknown_api_enum_members.get((cls, name))
+        if member is None:
+            logger.warning(f"Unrecognized {cls.__name__} value from API: {name!r}")
+            member = object.__new__(cls)
+            member._name_ = name
+            member._value_ = name
+            _unknown_api_enum_members[(cls, name)] = member
+        return member
+
+    @property
+    def is_known(self) -> bool:
+        """False if this is a stand-in for a value the library doesn't know."""
+        return self._name_ in type(self).__members__
+
+
 class SmartTub:
     """Interface to the SmartTub API."""
 
@@ -170,7 +208,7 @@ class Account:
 
 
 class Spa:
-    HeatMode = Enum("HeatMode", "ECONOMY DAY AUTO READY REST")
+    HeatMode = ApiEnum("HeatMode", "ECONOMY DAY AUTO READY REST")
     TemperatureFormat = Enum("TemperatureFormat", "FAHRENHEIT CELSIUS")
     EnergyUsageInterval = Enum("EnergyUsageInterval", "DAY MONTH")
 
@@ -333,14 +371,14 @@ class Spa:
 
 
 class SpaState:
-    CycleStatus = Enum("CycleStatus", "INACTIVE ACTIVE")
+    CycleStatus = ApiEnum("CycleStatus", "INACTIVE ACTIVE")
 
     def __init__(self, spa: Spa, **properties):
         self.spa = spa
         self.properties = properties.copy()
         self._prop("ambientTemperature")
-        self._prop("blowoutCycle", constructor=lambda x: self.CycleStatus[x])
-        self._prop("cleanupCycle", constructor=lambda x: self.CycleStatus[x])
+        self._prop("blowoutCycle", constructor=self.CycleStatus.from_api)
+        self._prop("cleanupCycle", constructor=self.CycleStatus.from_api)
         self._prop("current")
         self._prop("date", constructor=dateutil.parser.isoparse)
         self._prop("demoMode")
@@ -356,7 +394,7 @@ class SpaState:
             },
         )
         self._prop("flowSwitch")
-        self._prop("heatMode", constructor=lambda x: Spa.HeatMode[x])
+        self._prop("heatMode", constructor=Spa.HeatMode.from_api)
         self._prop("heater")
         self._prop("highTemperatureLimit")
         self._prop("lastUpdated", constructor=dateutil.parser.isoparse)
@@ -453,7 +491,9 @@ class SpaWaterState(SpaState):
 
 
 class SpaPrimaryFiltrationCycle(SpaState):
-    PrimaryFiltrationMode = Enum("PrimaryFiltrationMode", "NORMAL NANO_MODE ECO_MODE")
+    PrimaryFiltrationMode = ApiEnum(
+        "PrimaryFiltrationMode", "NORMAL NANO_MODE ECO_MODE"
+    )
 
     def __init__(self, spa: Spa, **properties):
         self.spa = spa
@@ -462,9 +502,9 @@ class SpaPrimaryFiltrationCycle(SpaState):
         self._prop("cycle")
         self._prop("duration")
         self._prop("lastUpdated", constructor=dateutil.parser.isoparse)
-        self._prop("mode", constructor=lambda x: self.PrimaryFiltrationMode[x])
+        self._prop("mode", constructor=self.PrimaryFiltrationMode.from_api)
         self._prop("startHour")
-        self._prop("status", constructor=lambda x: self.CycleStatus[x])
+        self._prop("status", constructor=self.CycleStatus.from_api)
 
     async def set(self, cycle=None, duration=None, mode=None, start_hour=None):
         body = {
@@ -479,7 +519,7 @@ class SpaPrimaryFiltrationCycle(SpaState):
 
 
 class SpaSecondaryFiltrationCycle(SpaState):
-    SecondaryFiltrationMode = Enum(
+    SecondaryFiltrationMode = ApiEnum(
         "SecondaryFiltrationMode", "AWAY FREQUENT INFREQUENT"
     )
 
@@ -488,8 +528,8 @@ class SpaSecondaryFiltrationCycle(SpaState):
         self.properties = properties.copy()
 
         self._prop("lastUpdated", constructor=dateutil.parser.isoparse)
-        self._prop("mode", constructor=lambda x: self.SecondaryFiltrationMode[x])
-        self._prop("status", constructor=lambda x: self.CycleStatus[x])
+        self._prop("mode", constructor=self.SecondaryFiltrationMode.from_api)
+        self._prop("status", constructor=self.CycleStatus.from_api)
 
     async def set_mode(self, mode: SecondaryFiltrationMode):
         body = {"secondaryFiltrationConfig": mode.name}
@@ -497,15 +537,15 @@ class SpaSecondaryFiltrationCycle(SpaState):
 
 
 class SpaPump:
-    PumpState = Enum("PumpState", "OFF LOW HIGH")
-    PumpType = Enum("PumpType", "BLOWER CIRCULATION JET")
+    PumpState = ApiEnum("PumpState", "OFF LOW HIGH")
+    PumpType = ApiEnum("PumpType", "BLOWER CIRCULATION JET")
 
     def __init__(self, spa: Spa, **properties):
         self.spa = spa
         self.id = properties["id"]
         self.speed = properties["speed"]
-        self.state = self.PumpState[properties["state"]]
-        self.type = self.PumpType[properties["type"]]
+        self.state = self.PumpState.from_api(properties["state"])
+        self.type = self.PumpType.from_api(properties["type"])
         self.properties = properties
 
     async def toggle(self):
@@ -526,7 +566,7 @@ class SpaPump:
 
 
 class SpaLight:
-    LightMode = Enum(
+    LightMode = ApiEnum(
         "LightMode",
         "PURPLE ORANGE RED YELLOW GREEN AQUA BLUE WHITE AMBER HIGH_SPEED_COLOR_WHEEL HIGH_SPEED_WHEEL LOW_SPEED_WHEEL FULL_DYNAMIC_RGB AUTO_TIMER_EXTERIOR PARTY COLOR_WHEEL OFF ON",
     )
@@ -542,7 +582,7 @@ class SpaLight:
         self.white = color["white"]
 
         self.intensity = properties["intensity"]
-        self.mode = self.LightMode[properties["mode"]]
+        self.mode = self.LightMode.from_api(properties["mode"])
         self.cycleSpeed = properties.get("cycleSpeed", None)
         self.properties = properties
 
