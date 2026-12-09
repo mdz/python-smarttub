@@ -716,3 +716,17 @@ async def test_get_reminders_raw(mock_api, spa):
 
     assert await spa.get_reminders_raw() == [{"id": "r1", "lastUpdated": None}]
     mock_api.request.assert_called_with("GET", f"spas/{spa.id}/reminders", None)
+
+
+async def test_get_status_full_parse_error_omits_response(mock_api, spa, caplog):
+    mock_api.request.return_value = {
+        "lastUpdated": "not a date",
+        "location": {"latitude": 12.345, "longitude": -67.891},
+    }
+
+    with pytest.raises(ValueError):
+        await spa.get_status_full()
+
+    assert "Failed to parse fullStatus response" in caplog.text
+    assert "lastUpdated" in caplog.text
+    assert "12.345" not in caplog.text

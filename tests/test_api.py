@@ -1,6 +1,7 @@
 import base64
 import datetime
 import json
+import logging
 
 import aiohttp
 import pytest
@@ -149,3 +150,29 @@ async def test_request_empty_response(api, aresponses):
     )
     response = await api.request("GET", "/")
     assert response is None
+
+
+async def test_debug_logs_omit_account_data(unauthenticated_api, aresponses, caplog):
+    caplog.set_level(logging.DEBUG, logger="smarttub")
+    aresponses.add(
+        response=aresponses.Response(
+            body=json.dumps(make_login_response(ACCOUNT_ID)),
+            status=201,
+            content_type="application/json",
+        )
+    )
+    aresponses.add(
+        response=aresponses.Response(
+            body=json.dumps({"id": "id1", "email": "someone@example.com"}),
+            status=200,
+            content_type="application/json",
+        )
+    )
+
+    await unauthenticated_api.login("someone@example.com", "hunter2")
+    await unauthenticated_api.get_account()
+
+    assert "login successful" in caplog.text
+    assert f"GET accounts/{ACCOUNT_ID} successful (200)" in caplog.text
+    assert "someone@example.com" not in caplog.text
+    assert "hunter2" not in caplog.text
