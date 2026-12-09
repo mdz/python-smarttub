@@ -124,7 +124,7 @@ class SmartTub:
                 self._username = username
                 self._password = password
 
-                logger.debug(f"login successful, username={username}")
+                logger.debug("login successful")
 
             except KeyError as exc:
                 raise LoginFailed(
@@ -169,7 +169,8 @@ class SmartTub:
         else:
             ret = await r.json()
 
-        logger.debug(f"{method} {path} successful: {ret}")
+        # Don't log the response body: it can contain account and location data
+        logger.debug(f"{method} {path} successful ({r.status})")
 
         return ret
 
@@ -178,7 +179,7 @@ class SmartTub:
 
         j = await self.request("GET", f"accounts/{self.account_id}")
         account = Account(self, **j)
-        logger.debug(f"get_account successful: {j}")
+        logger.debug("get_account successful")
 
         return account
 
@@ -289,7 +290,14 @@ class Spa:
         try:
             return SpaStateFull(self, full_status)
         except Exception:
-            logger.error(f"Failed to parse fullStatus response: {full_status}")
+            # Don't log the response itself: it contains location data.
+            # get_status_full_raw() returns it for diagnostics.
+            keys = (
+                sorted(full_status)
+                if isinstance(full_status, dict)
+                else type(full_status).__name__
+            )
+            logger.error(f"Failed to parse fullStatus response (keys: {keys})")
             raise
 
     async def get_status_full_raw(self) -> dict:
