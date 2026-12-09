@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import datetime
 import json
@@ -176,3 +177,114 @@ async def test_debug_logs_omit_account_data(unauthenticated_api, aresponses, cap
     assert f"GET accounts/{ACCOUNT_ID} successful (200)" in caplog.text
     assert "someone@example.com" not in caplog.text
     assert "hunter2" not in caplog.text
+
+
+def _login_response(access_token: str):
+    data = make_login_response(ACCOUNT_ID)
+    data["token"]["access_token"] = access_token
+    return json.dumps(data)
+
+
+async def test_relogin_on_401(api, aresponses):
+    """A revoked token is replaced by logging in again, then the request is retried."""
+    aresponses.add(
+        path_pattern="/accounts/account_id1", response=aresponses.Response(status=401)
+    )
+    aresponses.add(
+        path_pattern="/idp/signin",
+        method_pattern="POST",
+        response=aresponses.Response(
+            body=_login_response("new_token"),
+            status=201,
+            content_type="application/json",
+        ),
+    )
+
+    async def retried(request):
+        assert request.headers["Authorization"] == "Bearer new_token"
+        return aresponses.Response(
+            body=json.dumps({"id": "id1", "email": "email1"}),
+            status=200,
+            content_type="application/json",
+        )
+
+    aresponses.add(path_pattern="/accounts/account_id1", response=retried)
+
+    account = await api.get_account()
+    assert account.id == "id1"
+    assert api._access_token == "new_token"
+    aresponses.assert_plan_strictly_followed()
+
+
+async def test_relogin_on_401_login_fails(api, aresponses):
+    aresponses.add(response=aresponses.Response(status=401))
+    aresponses.add(
+        path_pattern="/idp/signin",
+        response=aresponses.Response(
+            body=json.dumps({"message": "Incorrect username or password."}),
+            status=401,
+            content_type="application/json",
+        ),
+    )
+    with pytest.raises(smarttub.LoginFailed):
+        await api.get_account()
+    aresponses.assert_plan_strictly_followed()
+
+
+async def test_relogin_on_401_retry_401(api, aresponses):
+    """A second 401 after logging in again is an APIError, with no further retries."""
+    aresponses.add(response=aresponses.Response(status=401))
+    aresponses.add(
+        path_pattern="/idp/signin",
+        response=aresponses.Response(
+            body=_login_response("new_token"),
+            status=201,
+            content_type="application/json",
+        ),
+    )
+    aresponses.add(response=aresponses.Response(status=401))
+    with pytest.raises(smarttub.APIError):
+        await api.get_account()
+    aresponses.assert_plan_strictly_followed()
+
+
+@pytest.mark.parametrize("status", [403, 500])
+async def test_no_relogin_on_other_errors(api, aresponses, status):
+    aresponses.add(response=aresponses.Response(status=status))
+    with pytest.raises(smarttub.APIError):
+        await api.get_account()
+    aresponses.assert_plan_strictly_followed()
+
+
+async def test_relogin_on_401_concurrent(api, aresponses):
+    """Concurrent requests rejected with 401 trigger only one login."""
+    logins = 0
+
+    async def login(request):
+        nonlocal logins
+        logins += 1
+        return aresponses.Response(
+            body=_login_response("new_token"),
+            status=201,
+            content_type="application/json",
+        )
+
+    async def resource(request):
+        if request.headers["Authorization"] != "Bearer new_token":
+            return aresponses.Response(status=401)
+        return aresponses.Response(
+            body=json.dumps({"ok": True}),
+            status=200,
+            content_type="application/json",
+        )
+
+    aresponses.add(
+        path_pattern="/idp/signin", response=login, repeat=aresponses.INFINITY
+    )
+    aresponses.add(
+        path_pattern=aresponses.ANY, response=resource, repeat=aresponses.INFINITY
+    )
+
+    results = await asyncio.gather(*[api.request("GET", f"spas/{i}") for i in range(5)])
+    assert results == [{"ok": True}] * 5
+    assert logins == 1
