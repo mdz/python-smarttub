@@ -288,3 +288,174 @@ async def test_relogin_on_401_concurrent(api, aresponses):
     results = await asyncio.gather(*[api.request("GET", f"spas/{i}") for i in range(5)])
     assert results == [{"ok": True}] * 5
     assert logins == 1
+
+
+async def test_login_failed_403(unauthenticated_api, aresponses):
+    aresponses.add(
+        response=aresponses.Response(
+            body=json.dumps({"message": "Forbidden"}),
+            status=403,
+            content_type="application/json",
+        )
+    )
+    with pytest.raises(smarttub.LoginFailed, match="Forbidden"):
+        await unauthenticated_api.login("username", "password")
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504, 404, 429, 200])
+async def test_login_service_error_json(unauthenticated_api, aresponses, status):
+    """Statuses other than a credential rejection aren't LoginFailed."""
+    aresponses.add(
+        response=aresponses.Response(
+            body=json.dumps({"message": "Internal server error"}),
+            status=status,
+            content_type="application/json",
+        )
+    )
+    with pytest.raises(smarttub.AuthServiceUnavailable) as excinfo:
+        await unauthenticated_api.login("username", "password")
+    assert isinstance(excinfo.value, smarttub.APIError)
+    assert not isinstance(excinfo.value, smarttub.LoginFailed)
+    assert excinfo.value.status == status
+    assert unauthenticated_api._access_token is None
+
+
+@pytest.mark.parametrize("status", [201, 401, 502])
+@pytest.mark.parametrize(
+    "body,content_type",
+    [
+        ("<html><body>502 Bad Gateway</body></html>", "text/html"),
+        ("", "text/plain"),
+        ("not json", "application/json"),
+        ('"a string"', "application/json"),
+    ],
+)
+async def test_login_non_json_response(
+    unauthenticated_api, aresponses, status, body, content_type
+):
+    """A body that isn't a JSON object, e.g. a proxy's error page, isn't LoginFailed."""
+    aresponses.add(
+        response=aresponses.Response(
+            body=body, status=status, content_type=content_type
+        )
+    )
+    with pytest.raises(smarttub.AuthServiceUnavailable) as excinfo:
+        await unauthenticated_api.login("username", "password")
+    assert excinfo.value.status == status
+    # The body can be a whole HTML page; keep it out of the message
+    assert "Bad Gateway" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {},
+        [],
+        {"token": None},
+        {"token": {}},
+        {"token": {"access_token": "t", "id_token": "a.!!!notbase64!!!.c"}},
+        {"token": {"access_token": "t", "id_token": "a.bm90IGpzb24.c"}},
+        {"token": {"access_token": "t", "id_token": 42}},
+        {"token": {"access_token": "t", "expires_in": "soon"}},
+    ],
+)
+async def test_login_201_malformed(api, aresponses, data):
+    """A 201 we can't parse is a service fault, and keeps the previous session."""
+    previous = (api._access_token, api.account_id, api._token_expires_at)
+    aresponses.add(
+        response=aresponses.Response(
+            body=json.dumps(data), status=201, content_type="application/json"
+        )
+    )
+    with pytest.raises(smarttub.AuthServiceUnavailable, match="unexpected"):
+        await api.login("username1", "password1")
+    assert (api._access_token, api.account_id, api._token_expires_at) == previous
+
+
+async def test_login_201_without_id_token(unauthenticated_api, aresponses):
+    aresponses.add(
+        response=aresponses.Response(
+            body=json.dumps({"token": {"access_token": "t"}}),
+            status=201,
+            content_type="application/json",
+        )
+    )
+    await unauthenticated_api.login("username", "password")
+    assert unauthenticated_api._access_token == "t"
+    assert unauthenticated_api.account_id is None
+
+
+async def _expire(api):
+    api._token_expires_at = datetime.datetime.now() - datetime.timedelta(seconds=1)
+
+
+async def test_reauth_on_expiry_service_error(api, aresponses):
+    """An auth outage while renewing an expired token is an APIError."""
+    await _expire(api)
+    aresponses.add(
+        path_pattern="/idp/signin",
+        response=aresponses.Response(
+            body="<html>503 Service Unavailable</html>",
+            status=503,
+            content_type="text/html",
+        ),
+    )
+    with pytest.raises(smarttub.AuthServiceUnavailable):
+        await api.get_account()
+    aresponses.assert_plan_strictly_followed()
+
+    # Once the service recovers, the next request logs in and succeeds
+    aresponses.add(
+        path_pattern="/idp/signin",
+        response=aresponses.Response(
+            body=_login_response("new_token"),
+            status=201,
+            content_type="application/json",
+        ),
+    )
+    aresponses.add(
+        response=aresponses.Response(
+            body=json.dumps({"id": "id1", "email": "email1"}),
+            status=200,
+            content_type="application/json",
+        )
+    )
+    account = await api.get_account()
+    assert account.id == "id1"
+    assert api._access_token == "new_token"
+
+
+async def test_reauth_on_expiry_rejected(api, aresponses):
+    """Credentials rejected while renewing an expired token is LoginFailed."""
+    await _expire(api)
+    aresponses.add(
+        path_pattern="/idp/signin",
+        response=aresponses.Response(
+            body=json.dumps({"message": "Incorrect username or password."}),
+            status=401,
+            content_type="application/json",
+        ),
+    )
+    with pytest.raises(smarttub.LoginFailed):
+        await api.get_account()
+    aresponses.assert_plan_strictly_followed()
+
+
+@pytest.mark.parametrize(
+    "body,content_type", [("<html>502</html>", "text/html"), ("{}", "text/plain")]
+)
+async def test_relogin_on_401_service_error(api, aresponses, body, content_type):
+    """An auth outage while logging in again after a 401 is an APIError."""
+    aresponses.add(response=aresponses.Response(status=401))
+    aresponses.add(
+        path_pattern="/idp/signin",
+        response=aresponses.Response(body=body, status=502, content_type=content_type),
+    )
+    with pytest.raises(smarttub.AuthServiceUnavailable):
+        await api.get_account()
+    assert api._access_token == "access_token_123"
+    aresponses.assert_plan_strictly_followed()
+
+
+async def test_auth_service_unavailable_status_optional():
+    assert smarttub.AuthServiceUnavailable("x").status is None

@@ -56,6 +56,9 @@ class SmartTub:
 
     AUTH_URL = "https://api.smarttub.io/idp/signin"
     API_BASE = "https://api.smarttub.io"
+    # Statuses with which the auth service rejects the username or password.
+    # Anything else other than success means the service itself had a problem.
+    CREDENTIALS_REJECTED_STATUSES = frozenset({400, 401, 403})
 
     def __init__(self, session: aiohttp.ClientSession = None):
         self._session = session or aiohttp.ClientSession()
@@ -74,6 +77,11 @@ class SmartTub:
 
         This method must be called before any useful work can be done.
 
+        Raises LoginFailed if the server rejected the credentials, and
+        AuthServiceUnavailable (an APIError) if the auth service failed or
+        sent a response that couldn't be used. The latter is usually
+        temporary and says nothing about whether the credentials are valid.
+
         username -- the email address for the SmartTub account
         password -- the password for the SmartTub account
         """
@@ -86,51 +94,76 @@ class SmartTub:
         async with self._session.post(
             self.AUTH_URL, json=body, headers=headers
         ) as response:
+            status = response.status
             try:
-                data = await response.json()
-            except Exception:
-                text = await response.text()
-                raise LoginFailed(f"Login failed: {response.status} - {text}")
+                data = await response.json(content_type=None)
+            except ValueError:
+                data = None
+            if not isinstance(data, (dict, list)):
+                # Not a JSON object or list, e.g. an HTML error page from a
+                # proxy in front of the auth service. Don't include the body:
+                # it can be long, and it says nothing about the credentials.
+                raise AuthServiceUnavailable(
+                    f"Login failed: unexpected response ({status}, "
+                    f"{response.content_type or 'no content type'})",
+                    status=status,
+                )
 
-            if response.status != 201:
+            if status in self.CREDENTIALS_REJECTED_STATUSES:
                 if isinstance(data, list):
                     error_msg = ", ".join(str(x) for x in data)
                 else:
                     error_msg = data.get("message", "Unknown error")
-                raise LoginFailed(f"Login failed ({response.status}): {error_msg}")
+                raise LoginFailed(f"Login failed ({status}): {error_msg}")
+
+            if status != 201:
+                raise AuthServiceUnavailable(
+                    f"Login failed: auth service returned {status}", status=status
+                )
 
             try:
                 token_data = data["token"]
-                self._access_token = token_data["access_token"]
-                self._refresh_token = token_data.get("refresh_token")
-                self._id_token = token_data.get("id_token")
+                access_token = token_data["access_token"]
+                refresh_token = token_data.get("refresh_token")
+                id_token = token_data.get("id_token")
 
                 # Extract account_id from ID token
-                if self._id_token:
-                    parts = self._id_token.split(".")
+                account_id = self.account_id
+                if id_token:
+                    parts = id_token.split(".")
                     if len(parts) > 1:
                         payload_b64 = parts[1]
                         # Fix Base64 padding
                         padded = payload_b64 + "=" * (-len(payload_b64) % 4)
                         decoded_bytes = base64.b64decode(padded)
                         jwt_data = json.loads(decoded_bytes)
-                        self.account_id = jwt_data.get("custom:account_id")
+                        account_id = jwt_data.get("custom:account_id")
 
                 expires_in = token_data.get("expires_in", 86400)
-                self._token_expires_at = datetime.datetime.now() + datetime.timedelta(
+                expires_at = datetime.datetime.now() + datetime.timedelta(
                     seconds=expires_in
                 )
-
-                # Store credentials for re-authentication when token expires
-                self._username = username
-                self._password = password
-
-                logger.debug("login successful")
-
-            except KeyError as exc:
-                raise LoginFailed(
-                    "Login successful but response format was unexpected"
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                # The server accepted the credentials but sent something we
+                # can't use. That's a fault on its side, not a bad password.
+                raise AuthServiceUnavailable(
+                    "Login successful but response format was unexpected",
+                    status=status,
                 ) from exc
+
+            # Only update state once the whole response has been parsed, so
+            # a malformed response leaves the previous session intact.
+            self._access_token = access_token
+            self._refresh_token = refresh_token
+            self._id_token = id_token
+            self.account_id = account_id
+            self._token_expires_at = expires_at
+
+            # Store credentials for re-authentication when token expires
+            self._username = username
+            self._password = password
+
+            logger.debug("login successful")
 
     @property
     def _headers(self):
@@ -174,7 +207,8 @@ class SmartTub:
         if r.status == 401 and self._username and self._password:
             # The token can be revoked before it expires (e.g. after a
             # password change). Log in again and retry once; LoginFailed
-            # propagates if the stored credentials no longer work.
+            # propagates if the stored credentials no longer work, and
+            # AuthServiceUnavailable if the auth service is having trouble.
             r.release()
             await self._relogin(token)
             r = await self._session.request(
@@ -733,8 +767,25 @@ class SpaSensor:
 
 
 class LoginFailed(RuntimeError):
-    pass
+    """The server rejected the username or password."""
 
 
 class APIError(RuntimeError):
-    pass
+    """A request to the API failed.
+
+    Raised from request() with the underlying aiohttp.ClientResponseError as
+    its argument.
+    """
+
+
+class AuthServiceUnavailable(APIError):
+    """Logging in failed for a reason other than the credentials.
+
+    For example the auth service returned a 5xx status, or a response that
+    wasn't the expected JSON. Unlike LoginFailed this doesn't mean the
+    credentials are wrong, and is usually temporary.
+    """
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
