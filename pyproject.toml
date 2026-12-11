@@ -18,7 +18,7 @@ dev = [
     "pytest-asyncio",
     "pytest-cov",
     "aresponses",
-    "pre-commit",
+    "prek",
     "ruff",
     "twine"
 ]
