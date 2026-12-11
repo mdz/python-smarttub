@@ -43,6 +43,6 @@ python3 -m smarttub -u YOUR_SMARTTUB_EMAIL -p YOUR_SMARTTUB_PASSWORD -vv info -a
 
 ## Contributing
 ```bash
-uv sync --extra dev
+uv sync
 uv run prek install
 ```
